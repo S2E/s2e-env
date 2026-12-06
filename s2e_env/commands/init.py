@@ -20,6 +20,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+import argparse
 import datetime
 import logging
 import os
@@ -302,9 +303,13 @@ class Command(BaseCommand):
         parser.add_argument('dir', nargs='?', default=os.getcwd(),
                             help='The environment directory. Defaults to the '
                                  'current working directory')
-        parser.add_argument('--install-dependencies', action='store_true',
-                            required=False, default=True,
-                            help='Skip the dependency install via apt')
+        deps_group = parser.add_mutually_exclusive_group()
+        deps_group.add_argument('--install-dependencies', dest='install_dependencies',
+                                action=argparse.BooleanOptionalAction, default=True,
+                                help='Install dependencies via apt (default: yes)')
+        deps_group.add_argument('--skip-dependencies', dest='install_dependencies',
+                                action='store_false',
+                                help='Alias for --no-install-dependencies')
         parser.add_argument('-b', '--use-existing-install', required=False,
                             default=None,
                             help='Do not fetch sources but instead use an '
