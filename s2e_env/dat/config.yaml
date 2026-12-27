@@ -50,6 +50,7 @@ dependencies:
         # Image build dependencies
         - libguestfs-tools
         - genisoimage
+        - socat
         - xz-utils
         - podman
         - uidmap
