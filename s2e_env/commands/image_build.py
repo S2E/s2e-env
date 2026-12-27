@@ -28,6 +28,7 @@ import logging
 import os
 import pwd
 import re
+import shutil
 import socket
 import time
 
@@ -52,6 +53,16 @@ from s2e_env.utils.images import ImageDownloader, get_image_templates, get_app_t
 
 
 logger = logging.getLogger('image_build')
+
+# The guest reaches the FTP server at this address. QEMU forwards the guest's
+# connections to this address to the FTP server on the host (see NETFWD in
+# guest-images/Makefile.windows).
+FTP_GUEST_ADDRESS = '10.0.2.100'
+
+# Number of ports that the FTP server uses for passive data connections. They
+# follow the control port. QEMU must forward each of them, because the guest
+# may not open any other connection.
+FTP_PASSIVE_PORT_COUNT = 32
 
 
 def _get_user_groups(user_name):
@@ -136,6 +147,18 @@ def _check_kvm():
         raise CommandError('KVM interface not found - check that /dev/kvm '
                            'exists. Alternatively, you can disable KVM (-n '
                            'option) or download pre-built images (-d option)')
+
+
+def _check_socat():
+    """
+    QEMU starts socat to forward the guest's FTP data connections to the host.
+    """
+    if not shutil.which('socat'):
+        raise CommandError('socat not found. Install it with: sudo apt-get install socat')
+
+
+def _get_ftp_passive_ports(ftp_port):
+    return range(ftp_port + 1, ftp_port + 1 + FTP_PASSIVE_PORT_COUNT)
 
 
 def _check_vmlinux():
@@ -275,8 +298,9 @@ def _start_ftp_server(image_path, port):
     authorizer.add_anonymous(image_path, perm='elradfmwMT')
     handler = FTPHandler
     handler.authorizer = authorizer
-    handler.masquerade_address = '10.0.2.2'
-    # QEMU slirp won't let the guest reconnect if timeout happens, so we disable it
+    handler.masquerade_address = FTP_GUEST_ADDRESS
+    handler.passive_ports = _get_ftp_passive_ports(port)
+    # upload_guestfs.py does not reconnect if the server closes an idle session
     handler.timeout = None
 
     server = FTPServer(("127.0.0.1", port), handler)
@@ -431,6 +455,8 @@ class Command(EnvCommand):
             _check_virtualbox()
             _check_vmware()
 
+        _check_socat()
+
         if not _is_port_available(options['ftp_port']):
             raise CommandError(f'localhost:{options["ftp_port"]} is not available. Check that the port is free or '
                                'specify a port with --ftp-port')
@@ -454,6 +480,8 @@ class Command(EnvCommand):
             self.source_path(CONSTANTS['repos']['images']['linux'])
         env['OUTDIR'] = self.image_path()
         env['QEMU_FTP_PORT'] = str(ftp_port)
+        passive_ports = _get_ftp_passive_ports(ftp_port)
+        env['QEMU_FTP_PASSIVE_PORTS'] = f'{passive_ports[0]}-{passive_ports[-1]}'
         env['ISODIR'] = iso_dir if iso_dir else ''
         env['DEBUG_INTERMEDIATE_RULES'] = '1' if self._has_cow else '0'
 
