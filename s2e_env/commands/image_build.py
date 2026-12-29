@@ -47,6 +47,7 @@ from sh import ErrorReturnCode
 from s2e_env import CONSTANTS
 from s2e_env.command import EnvCommand, CommandError
 from s2e_env.utils import repos
+from s2e_env.utils.host import is_macos
 from s2e_env.utils.podman import check_podman
 from s2e_env.utils.images import ImageDownloader, get_image_templates, get_app_templates, get_all_images, \
                                  translate_image_name
@@ -429,6 +430,11 @@ class Command(EnvCommand):
         if options['download']:
             _download_images(self.image_path(), image_names, templates)
             return
+
+        if is_macos():
+            raise CommandError('Building images is not supported on macOS, because it requires KVM and '
+                               'libguestfs. Build the images on Linux and copy them to '
+                               f'{self.image_path()}')
 
         rule_names = image_names
 

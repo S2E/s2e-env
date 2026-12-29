@@ -145,6 +145,33 @@ dependencies:
         - wine32
         - wine64
 
+# Homebrew dependencies
+macos_dependencies:
+    - libmagic
+    - lcov
+    - jq
+    # Assembler used by ``s2e recipe`` (through pwntools)
+    - x86_64-linux-gnu-binutils
+
+    # Build dependencies
+    - cmake
+    - llvm@19
+    - ninja
+    - pkgconf
+
+    # S2E dependencies
+    - boost
+    - capstone
+    - glib
+    - googletest
+    - libelf
+    - libmemcached
+    - protobuf
+
+    # QEMU dependencies
+    - libslirp
+    - pixman
+
 
 # Which compiler to use for building S2E and its dependencies.
 # QEMU LLVM bitcode code is always built with clang-19.

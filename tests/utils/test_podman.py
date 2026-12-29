@@ -23,6 +23,7 @@ SOFTWARE.
 
 import copy
 import json
+import os
 import subprocess
 from unittest import TestCase
 from unittest.mock import patch
@@ -50,6 +51,7 @@ def _completed(info):
     return subprocess.CompletedProcess(args=[], returncode=0, stdout=json.dumps(info), stderr='')
 
 
+@patch('s2e_env.utils.podman.is_macos', new=lambda: False)
 @patch('s2e_env.utils.podman.shutil.which', return_value='/usr/bin/podman')
 @patch('s2e_env.utils.podman.subprocess.run')
 class CheckPodmanTestCase(TestCase):
@@ -116,3 +118,149 @@ class CheckPodmanTestCase(TestCase):
         info['host']['idMappings'] = {'uidmap': small, 'gidmap': small}
         run.return_value = _completed(info)
         podman.check_podman()
+
+
+def _commands(run):
+    return [call.args[0] for call in run.call_args_list]
+
+
+INIT = ['podman', 'machine', 'init', '--update-connection=false', 's2e']
+VERSION = ['podman', '--version']
+LIST = ['podman', 'machine', 'list', '--format', 'json']
+START = ['podman', 'machine', 'start', '--update-connection=false', 's2e']
+INFO = ['podman', '--connection', 's2e', 'info', '--format', 'json']
+
+# A machine of the user, which S2E must not use
+OTHER_MACHINE = {'Name': 'podman-machine-default', 'Default': True}
+
+
+def _fake_podman(running=None, fail_init=False, other_running=False, version='6.2.1'):
+    """
+    Emulate ``podman`` with the default machine of the user and, unless
+    ``running`` is None, with the machine of S2E.
+    """
+    machines = [dict(OTHER_MACHINE, Running=other_running)]
+    if running is not None:
+        machines.append({'Name': 's2e', 'Default': False, 'Running': running})
+
+    def run(cmd, check=False, **_kwargs):
+        ret = _completed(machines if cmd[1:3] == ['machine', 'list'] else PODMAN_INFO)
+        if cmd == VERSION:
+            ret.stdout = f'podman version {version}\n'
+        elif cmd == INIT and not fail_init:
+            machines.append({'Name': 's2e', 'Default': False, 'Running': False})
+        elif cmd == START and len(machines) == 2 and not other_running:
+            machines[1]['Running'] = True
+        elif cmd in (INIT, START) or (cmd == INFO and not machines[-1]['Name'] == 's2e'):
+            ret.returncode = 125
+        if check and ret.returncode:
+            raise subprocess.CalledProcessError(ret.returncode, cmd, stderr='Cannot connect to Podman')
+        return ret
+
+    return run
+
+
+@patch('s2e_env.utils.podman.is_macos', new=lambda: True)
+@patch('s2e_env.utils.podman.shutil.which', return_value='/opt/homebrew/bin/podman')
+@patch('s2e_env.utils.podman.subprocess.run')
+class CheckPodmanMacOSTestCase(TestCase):
+    def test_ok(self, run, _which):
+        run.side_effect = _fake_podman(running=True)
+        with self.assertNoLogs('podman'):
+            podman.check_podman()
+        self.assertEqual(_commands(run)[2:], [INFO])
+
+    def test_missing_binary(self, run, which):
+        which.return_value = None
+        with self.assertRaisesRegex(CommandError, 'brew install podman'):
+            podman.check_podman()
+        run.assert_not_called()
+
+    def test_old_version(self, run, _which):
+        run.side_effect = _fake_podman(running=False, version='5.8.11')
+        with self.assertRaisesRegex(CommandError, '5.8.11 is too old'):
+            podman.check_podman()
+        self.assertEqual(_commands(run), [VERSION])
+
+    def test_creates_missing_machine(self, run, _which):
+        run.side_effect = _fake_podman()
+        podman.check_podman()
+        self.assertEqual(_commands(run)[2:], [INIT, START, INFO])
+
+    def test_setup_without_podman(self, run, which):
+        which.return_value = None
+        with self.assertLogs('podman', level='WARNING') as logs:
+            podman.setup_podman_machine()
+        self.assertIn('brew install podman', logs.output[0])
+        run.assert_not_called()
+
+    def test_starts_stopped_machine(self, run, _which):
+        run.side_effect = _fake_podman(running=False)
+        podman.check_podman()
+        self.assertEqual(_commands(run)[2:], [START, INFO])
+
+    def test_other_machine_running(self, run, _which):
+        run.side_effect = _fake_podman(running=False, other_running=True)
+        with self.assertRaisesRegex(CommandError, 'podman machine stop podman-machine-default'):
+            podman.check_podman()
+        self.assertEqual(_commands(run)[2:], [START])
+
+    def test_setup_with_other_machine_running(self, run, _which):
+        run.side_effect = _fake_podman(other_running=True)
+        with self.assertLogs('podman', level='WARNING') as logs:
+            podman.setup_podman_machine()
+        self.assertIn('podman machine stop podman-machine-default', logs.output[-1])
+        self.assertEqual(_commands(run)[2:], [INIT, START])
+
+    def test_setup_creates_machine(self, run, _which):
+        run.side_effect = _fake_podman()
+        podman.setup_podman_machine()
+        self.assertEqual(_commands(run)[2:], [INIT, START])
+
+    def test_setup_keeps_running_machine(self, run, _which):
+        run.side_effect = _fake_podman(running=True)
+        podman.setup_podman_machine()
+        self.assertEqual(_commands(run), [VERSION, LIST])
+
+    def test_setup_failure_warns(self, run, _which):
+        run.side_effect = _fake_podman(fail_init=True)
+        with self.assertLogs('podman', level='WARNING') as logs:
+            podman.setup_podman_machine()
+        self.assertIn('podman machine init', logs.output[-1])
+
+
+class GetPodmanTestCase(TestCase):
+    @patch('s2e_env.utils.podman.sh.Command')
+    def test_connection(self, command):
+        with patch('s2e_env.utils.podman.is_macos', new=lambda: True):
+            podman.get_podman()
+        command.return_value.bake.assert_called_once_with('--connection', 's2e')
+
+        command.reset_mock()
+        with patch('s2e_env.utils.podman.is_macos', new=lambda: False):
+            podman.get_podman()
+        command.return_value.bake.assert_not_called()
+
+
+@patch.dict('os.environ', {'PATH': '/usr/bin'})
+class FindPodmanTestCase(TestCase):
+    def _find(self, macos, paths):
+        def which(_name, path=None):
+            return paths.get(path)
+
+        with patch('s2e_env.utils.podman.is_macos', new=lambda: macos), \
+             patch('s2e_env.utils.podman.shutil.which', side_effect=which):
+            return podman.find_podman()
+
+    def test_official_package(self):
+        path = f'{podman.MACOS_PODMAN_DIR}/podman'
+        self.assertEqual(self._find(True, {podman.MACOS_PODMAN_DIR: path}), path)
+        self.assertEqual(os.environ['PATH'], f'/usr/bin:{podman.MACOS_PODMAN_DIR}')
+
+    def test_podman_in_path(self):
+        self.assertEqual(self._find(True, {None: '/opt/homebrew/bin/podman'}), '/opt/homebrew/bin/podman')
+        self.assertEqual(os.environ['PATH'], '/usr/bin')
+
+    def test_linux(self):
+        self.assertIsNone(self._find(False, {podman.MACOS_PODMAN_DIR: 'unused'}))
+        self.assertEqual(os.environ['PATH'], '/usr/bin')

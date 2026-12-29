@@ -31,8 +31,8 @@ from sh import ErrorReturnCode
 
 from s2e_env import CONSTANTS
 from s2e_env.command import EnvCommand, CommandError
-from s2e_env.utils.host import get_os_version
-from s2e_env.utils.podman import check_podman
+from s2e_env.utils.host import get_os_version, is_macos
+from s2e_env.utils.podman import check_podman, get_podman
 
 logger = logging.getLogger('build')
 
@@ -83,10 +83,15 @@ class Command(EnvCommand):
 
         try:
             logger.info('Generating S2E build environment Podman image')
-            podman = sh.Command('podman')
+            podman = get_podman()
+
+            # The guest tools need x86 multilib packages, which do not exist in
+            # the arm64 image that Podman selects by default on Apple silicon.
+            platform_args = ["--platform", "linux/amd64"] if is_macos() else []
 
             podman(
                 "build",
+                *platform_args,
                 "-f", "Dockerfile.tools",
                 "--target", "s2e-build-env-tools",
                 "-t", "s2e-build-env-tools",
@@ -99,6 +104,7 @@ class Command(EnvCommand):
             logger.info('Building S2E tools in %s', build_dir)
             podman(
                 "run",
+                *platform_args,
                 "-t", "--rm",
                 "-e", "SYSTEM_CLANG_VERSION=15",
                 "-e", f"S2E_PREFIX={self.install_path()}",

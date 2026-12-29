@@ -145,8 +145,15 @@ class Command(ProjectCommand):
         try:
             logger.info('Creating archive %s', archive_path)
             if archive_path.endswith('.tar.xz'):
+                # By default, tar on macOS stores extended attributes in extra
+                # "._*" entries, which import_project rejects. This variable
+                # disables that. Other tar implementations ignore it.
+                env = os.environ.copy()
+                env['COPYFILE_DISABLE'] = '1'
+
                 create_archive = tar.bake(create=True, xz=True, verbose=True,
                                         file=archive_path, directory=export_dir,
+                                        _env=env,
                                         _out=sys.stdout,
                                         _err=sys.stderr)
                 create_archive(self._project_name)
