@@ -60,6 +60,9 @@ class BIOSProject(BaseProject):
         # Any image is ok for BIOS, they will just be ignored.
         return True
 
+    def get_usable_images(self, target, image_templates):
+        return [BIOSProject.image['name']]
+
     def _finalize_config(self, config):
         config['project_type'] = 'bios'
 
