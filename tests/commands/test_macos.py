@@ -33,7 +33,7 @@ import sh
 
 from s2e_env import CONSTANTS
 from s2e_env.command import CommandError
-from s2e_env.commands import build, export_project, image_build, init, run
+from s2e_env.commands import build, export_project, image_build, init, run, testsuite
 from s2e_env.commands.code_coverage import lcov
 
 
@@ -93,6 +93,37 @@ class BuildToolsTestCase(TestCase):
         self.assertEqual([args[0] for args in calls], ['build', 'run'])
         for args in calls:
             self.assertNotIn('--platform', args)
+
+
+class BuildTestsuiteTestCase(TestCase):
+    def _build_test(self, macos, build_options=None, podman_error=None):
+        with patch('s2e_env.commands.testsuite.is_macos', new=lambda: macos), \
+             patch('s2e_env.commands.testsuite.get_podman') as get_podman, \
+             patch('s2e_env.commands.testsuite.sh.Command') as command:
+            get_podman.return_value.side_effect = podman_error
+            testsuite._build_test({}, '/env', '/env/s2e', '/env/s2e/testsuite/t',
+                                  {'build-options': build_options or {}})
+        return get_podman, command
+
+    def test_macos_uses_container(self):
+        get_podman, command = self._build_test(True)
+
+        command.assert_not_called()
+        args = get_podman.return_value.call_args.args
+        self.assertEqual(args[0], 'run')
+        self.assertIn('CFLAGS=-I/env/s2e/guest/common/include', args)
+        self.assertEqual(args[-5:], ('s2e-build-env-tools', 'make', '-C', '/env/s2e/testsuite/t', 'all'))
+
+    def test_macos_without_container_image(self):
+        error = sh.ErrorReturnCode_1('podman', b'', b'')
+        with self.assertRaisesRegex(CommandError, 's2e build'):
+            self._build_test(True, podman_error=error)
+
+    def test_no_container(self):
+        for args in ((False,), (True, {'windows-build-server': True})):
+            get_podman, command = self._build_test(*args)
+            get_podman.assert_not_called()
+            command.assert_called_once_with('make')
 
 
 class RunTestCase(TestCase):

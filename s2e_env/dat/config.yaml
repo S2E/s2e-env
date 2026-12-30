@@ -150,8 +150,12 @@ macos_dependencies:
     - libmagic
     - lcov
     - jq
-    # Assembler used by ``s2e recipe`` (through pwntools)
+    # Assembler used by ``s2e recipe`` (through pwntools) and objdump used by
+    # the testsuite
     - x86_64-linux-gnu-binutils
+
+    # Provides the gtimeout command used by the testsuite
+    - coreutils
 
     # Build dependencies
     - cmake

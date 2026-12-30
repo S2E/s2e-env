@@ -42,8 +42,10 @@ from s2e_env.manage import call_command
 from s2e_env.commands.new_project import target_from_file, PROJECT_TYPES
 from s2e_env.commands.project_creation.abstract_project import validate_arguments
 from s2e_env.commands.run import send_signal_to_children_on_exit
+from s2e_env.utils.host import is_macos
 from s2e_env.utils.images import get_image_templates, get_app_templates, get_all_images, get_image_descriptor, \
                                  select_guestfs, translate_image_name
+from s2e_env.utils.podman import check_podman, get_podman
 from s2e_env.utils.templates import render_template
 
 logger = logging.getLogger('testsuite')
@@ -80,8 +82,38 @@ def _get_run_test_scripts(testsuite_root):
     return tests
 
 
-def _build_test(s2e_config, s2e_source_root, test_root):
+def _build_test_in_container(env_root, s2e_inc_dir, s2e_source_root, test_root):
+    """
+    Build the Linux and Windows binaries of a test in the container that
+    ``s2e build`` uses for the guest tools.
+    """
+    podman = get_podman()
+
+    try:
+        podman('image', 'exists', 's2e-build-env-tools')
+    except sh.ErrorReturnCode as e:
+        raise CommandError('The s2e-build-env-tools image does not exist. Please run "s2e build" first') from e
+
+    podman(
+        'run', '--platform', 'linux/amd64', '--rm',
+        '-e', f'CFLAGS=-I{s2e_inc_dir}',
+        '-e', f'S2ESRC={s2e_source_root}',
+        '-v', f'{env_root}:{env_root}',
+        's2e-build-env-tools',
+        'make', '-C', test_root, 'all',
+        _out=sys.stdout, _err=sys.stderr
+    )
+
+
+def _build_test(s2e_config, env_root, s2e_source_root, test_root, test_config):
     s2e_inc_dir = os.path.join(s2e_source_root, 'guest', 'common', 'include')
+
+    # Tests that need a Windows build server do not use the local compilers
+    build_options = test_config.get('build-options', {})
+    if is_macos() and not build_options.get('windows-build-server', False):
+        _build_test_in_container(env_root, s2e_inc_dir, s2e_source_root, test_root)
+        return
+
     env = os.environ.copy()
     env['CFLAGS'] = f'-I{s2e_inc_dir}'
     env['S2ESRC'] = s2e_source_root
@@ -242,7 +274,7 @@ class TestsuiteGenerator(EnvCommand):
         ts_dir = self.source_path('s2e', 'testsuite')
 
         if os.path.exists(os.path.join(test_root, 'Makefile')):
-            _build_test(self._config, self.source_path('s2e'), test_root)
+            _build_test(self._config, self.env_path(), self.source_path('s2e'), test_root, test_config)
 
         blacklisted_images = set(test_config.get('blacklisted-images', []))
         target_images = set(test_config.get('target-images', []))
@@ -340,6 +372,9 @@ class TestsuiteGenerator(EnvCommand):
         self._cmd_options = options
         self._initialize_images()
 
+        if is_macos():
+            check_podman()
+
         ts_dir = self.source_path('s2e', 'testsuite')
         tests = self._get_tests()
 
@@ -371,11 +406,7 @@ class TestsuiteLister(EnvCommand):
         logger.info('Available tests')
         for test in tests:
             test_root = os.path.join(ts_dir, test)
-
-            cfg_file = os.path.join(test_root, 'config.yml')
-            with open(cfg_file, 'r', encoding='utf-8') as fp:
-                config = yaml.safe_load(fp)['test']
-
+            config = _read_config(test_root, self.image_path())
             logger.info('%-25s: %s', test, config['description'])
 
 
