@@ -310,7 +310,7 @@ class Command(ProjectCommand):
             'S2E_CONFIG': 's2e-config.lua',
             'S2E_UNBUFFERED_STREAM': '1',
             'S2E_SHARED_DIR': self.install_path('share', 'libs2e'),
-            'LD_PRELOAD': libs2e,
+            'DYLD_INSERT_LIBRARIES' if is_macos() else 'LD_PRELOAD': libs2e,
             'S2E_QMP_SERVER': f'{server}:{port}'
         }
         env.update(env_s2e)
