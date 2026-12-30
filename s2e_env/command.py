@@ -370,5 +370,7 @@ class ProjectCommand(EnvCommand):
         from s2e_env.utils import images
 
         if not self._image:
-            self._image = images.get_image_descriptor(self.project_desc['image'])
+            image = self.project_desc['image']
+            # This is a dictionary for projects that have a built-in image, e.g., BIOS projects
+            self._image = image if isinstance(image, dict) else images.get_image_descriptor(image)
         return self._image

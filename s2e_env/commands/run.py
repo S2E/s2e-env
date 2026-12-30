@@ -216,7 +216,7 @@ class Command(ProjectCommand):
 
         analysis = {'output_path': self.project_path()}
         self._start_time = datetime.datetime.now()
-        self._cgc = 'cgc' in self.image['os']['name']
+        self._cgc = 'cgc' in (self.image['os'] or {}).get('name', '')
         qmp_server = None
 
         try:
@@ -313,13 +313,19 @@ class Command(ProjectCommand):
             qemu,
             '-accel',
             'accel=kvm,kernel-irqchip=split',
-            '-drive',
-            f'file={self.image["path"]},format=s2e,cache=writeback',
             '-serial', 'file:serial.txt',
-            '-loadvm', self.image['snapshot'],
             '-monitor', 'null',
             '-m', self.image['memory'],
         ]
+
+        bios = self.project_desc.get('bios')
+        if bios:
+            args += ['-bios', bios]
+        else:
+            args += [
+                '-drive', f'file={self.image["path"]},format=s2e,cache=writeback',
+                '-loadvm', self.image['snapshot'],
+            ]
 
         graphics = env.get('GRAPHICS', '-nographic')
         if graphics:
