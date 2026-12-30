@@ -39,6 +39,8 @@ import sys
 
 import yaml
 
+from s2e_env import CONSTANTS
+
 
 class CommandError(Exception):
     """
@@ -343,7 +345,10 @@ class ProjectCommand(EnvCommand):
         # guestfs should come last because it may contain outdated and
         # conflicting copies of guest-tools
         default_paths = [self.project_path(), self.project_path('guest-tools'),
-                         self.project_path('guestfs')]
+                         self.project_path('guestfs'),
+                         # The guest kernels are usually built on another machine,
+                         # so their debug info refers to source files that are not there.
+                         self.source_path(CONSTANTS['repos']['images']['linux'])]
 
         return default_paths + self._sym_paths
 
