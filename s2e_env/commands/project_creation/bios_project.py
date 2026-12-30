@@ -33,13 +33,22 @@ logger = logging.getLogger('new_project')
 
 class BIOSProject(BaseProject):
     supported_tools = []
+
+    # A raw binary does not specify its architecture. BIOS projects always run
+    # in the 64-bit QEMU, which can run both 32-bit and 64-bit BIOS binaries.
+    arch = 'x86_64'
+
+    # QEMU stores its run state in the global state only when it migrates or creates
+    # a snapshot. BIOS projects do neither, so the run state would be empty and
+    # QEMU would fail to load the device state when S2E switches states.
     image = {
         "image_group": "bios",
         "memory": "4M",
         "name": "bios",
         "os": None,
         "qemu_build": "x86_64",
-        "qemu_extra_flags": "-net none -net nic,model=e1000 ",
+        "qemu_extra_flags": "-net none -net nic,model=e1000 "
+                            "-global migration.store-global-state=off ",
         "snapshot": None,
         "version": 3
     }
