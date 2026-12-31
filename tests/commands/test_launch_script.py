@@ -94,7 +94,7 @@ class LaunchScriptTestCase(TestCase):
 
     def test_macos_debugger(self):
         ret = self._launch('Darwin', 'debug', '-extra')
-        self.assertRegex(ret.stdout, r'lldb --source lldb.ini -- \S+/qemu-debug/qemu-system-x86_64 .* -extra')
+        self.assertRegex(ret.stdout, r'lldb --source lldb.ini -- \S+/qemu-debug/qemu-system-x86_64-unsigned .* -extra')
         self.assertRegex(ret.stdout, r'"DYLD_INSERT_LIBRARIES=\S+/libs2e-debug/x86_64-s2e-softmmu/libs2e.so"')
 
     def test_image(self):

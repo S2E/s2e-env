@@ -147,6 +147,11 @@ debug_s2e() {
     local QEMU="$BUILD_DIR/qemu-$BUILD/qemu-system-$QEMU_ARCH"
     LIBS2E="$BUILD_DIR/libs2e-$BUILD/$QEMU_ARCH-$S2E_MODE-softmmu/libs2e.so"
 
+    # QEMU's build adds this suffix on macOS and signs only the installed copy
+    if [ "$PLATFORM" = "Darwin" ]; then
+        QEMU="$QEMU-unsigned"
+    fi
+
     case "$PLATFORM" in
         Linux)  run_gdb "$QEMU" "${QEMU_ARGS[@]}" "$@" ;;
         Darwin) run_lldb "$QEMU" "${QEMU_ARGS[@]}" "$@" ;;
