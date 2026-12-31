@@ -453,6 +453,43 @@ def _throttle(state):
     return True
 
 
+def _signal_test(process, sig):
+    """
+    Send a signal to all the processes of a test.
+
+    Returns False if none of them is running anymore.
+    """
+    # Reap the test script, so that it does not count as a running process
+    process.poll()
+
+    try:
+        os.killpg(process.pid, sig)
+        return True
+    except OSError:
+        # macOS returns EPERM instead of ESRCH if there are only zombies left
+        return False
+
+
+def _cancel_test(process, timeout=20):
+    """
+    Terminate all the processes of a test.
+
+    S2E runs in its own process group, so it does not get the signals sent here.
+    It is "s2e run" that terminates it, which is not possible with SIGKILL.
+    The timeout must be longer than the time that "s2e run" gives to S2E to quit.
+    """
+    deadline = time.monotonic() + timeout
+    running = _signal_test(process, signal.SIGTERM)
+    while running and time.monotonic() < deadline:
+        time.sleep(0.1)
+        running = _signal_test(process, 0)
+
+    if running:
+        _signal_test(process, signal.SIGKILL)
+
+    process.wait()
+
+
 class TestsuiteRunner(EnvCommand):
     """
     This class runs the S2E testsuite.
@@ -461,7 +498,7 @@ class TestsuiteRunner(EnvCommand):
     AVERAGE_S2E_MEM_USAGE = 4 * 1024 * 1024 * 1024
 
     def call_script(self, state, script):
-        if not _throttle(state):
+        if not _throttle(state) or state.get('terminating', False):
             return
 
         logger.info('Starting %s', script)
@@ -481,11 +518,7 @@ class TestsuiteRunner(EnvCommand):
                                           start_new_session=True) as p:
                         while True:
                             if state.get('terminating', False):
-                                try:
-                                    os.killpg(p.pid, signal.SIGKILL)
-                                except ProcessLookupError:
-                                    pass
-                                p.wait()
+                                _cancel_test(p)
                                 raise TestCancelledException()
                             try:
                                 p.wait(timeout=1)
