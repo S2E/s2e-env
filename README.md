@@ -10,12 +10,36 @@ might be the analysis of the ``file`` program from
 
 # Prerequisites
 
-We assume that you are working on an Ubuntu 18.04 LTS 64-bit OS.
-You will need the following packages:
+`s2e-env` runs on Ubuntu 24.04, 26.04 and Debian 12/13 (64-bit), and on macOS 27
+with Apple silicon.
+
+On Linux, you will need the following packages:
 
 ```console
 $ sudo apt-get install git gcc python3 python3-dev python3-venv
 ```
+
+On macOS, install [Homebrew](https://brew.sh/), then:
+
+```console
+$ brew install python@3.13
+```
+
+Also install [Podman](https://podman.io/docs/installation) 6 or later on macOS,
+either with the installer that the Podman project recommends or with `brew install
+podman`.
+
+`s2e init` installs the other dependencies, with apt on Linux and Homebrew on
+macOS.
+
+The commands work in the same way on Linux and macOS, except that `s2e
+image_build` cannot build guest images on macOS yet, because it requires KVM and
+libguestfs. Build the images on Linux and copy them to the `images` directory of
+your environment. See the [S2E
+documentation](https://github.com/S2E/s2e/blob/master/docs/src/s2e-env.rst) for
+details.
+
+## Disassemblers
 
 Some commands (such as basic block coverage) require a disassembler. Supported
 disassemblers include:
@@ -39,6 +63,10 @@ pip install .
 # Note: if you use pip earlier than version 19, you must add --process-dependency-links:
 pip install . --process-dependency-links
 ```
+
+On macOS, use `python3.13` instead of `python3` to create the virtual
+environment. The Python version that comes with the Xcode command line tools is
+too old.
 
 # Tests
 
@@ -116,6 +144,7 @@ A typical workflow is therefore:
    available with `s2e image_build`.
 5. Run `s2e image_build $TEMPLATE` to build one of the images listed in the
    previous step. This will create the image in the `images` directory.
+   On macOS, copy an image that you built on Linux to this directory instead.
 6. Use `s2e new_project` to create a new analysis project. This will create all
    the launch scripts, configuration files and bootstrap scripts necessary to
    perform the analysis on a given target. Currently Linux ELF executables,
