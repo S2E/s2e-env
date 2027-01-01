@@ -321,7 +321,8 @@ class AbstractProject(EnvCommand):
         if config['image'].get('path', None):
             config_copy['image'] = os.path.dirname(config['image']['path'])
         else:
-            config_copy['image'] = None
+            # The image is not in images.json, it is built into the project class
+            config_copy['image'] = config['image']
 
         project_desc_path = os.path.join(project_dir, 'project.json')
         with open(project_desc_path, 'w', encoding='utf-8') as f:

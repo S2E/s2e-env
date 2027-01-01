@@ -33,7 +33,7 @@ if [ ! -f "$IMAGE_PATH" -o ! -f "$IMAGE_JSON" ]; then
     exit 1
 fi
 
-QEMU_DRIVE="-drive file=$IMAGE_PATH,format=s2e,cache=writeback"
+QEMU_DRIVE="file=$IMAGE_PATH,format=s2e,cache=writeback"
 QEMU_EXTRA_FLAGS=$(jq -r '.qemu_extra_flags' "$IMAGE_JSON")
 QEMU_MEMORY=$(jq -r '.memory' "$IMAGE_JSON")
 QEMU_SNAPSHOT=$(jq -r '.snapshot' "$IMAGE_JSON")
@@ -46,7 +46,7 @@ QEMU_MEMORY="{{qemu_memory}}"
 QEMU_SNAPSHOT="{{qemu_snapshot}}"
 {% endif %}
 {% if qemu_bios %}
-QEMU_BIOS="-bios \"{{qemu_bios}}\""
+QEMU_BIOS="{{qemu_bios}}"
 {% endif %}
 
 {% endif %}
@@ -63,19 +63,22 @@ if [ $S2E_MAX_PROCESSES -gt 1 ]; then
     export GRAPHICS=-nographic
 fi
 
-QEMU_ARGS="-k en-us -monitor null -accel accel=kvm,kernel-irqchip=split -serial file:serial.txt $GRAPHICS -m $QEMU_MEMORY $QEMU_EXTRA_FLAGS"
+# This is an array, so that paths can contain spaces. GRAPHICS and QEMU_EXTRA_FLAGS
+# are not quoted, because they can be empty or contain several arguments.
+QEMU_ARGS=(-k en-us -monitor null -accel accel=kvm,kernel-irqchip=split -serial file:serial.txt
+           $GRAPHICS -m "$QEMU_MEMORY" $QEMU_EXTRA_FLAGS)
 
 if [ "x$QEMU_DRIVE" != "x" ]; then
-    QEMU_ARGS="$QEMU_ARGS $QEMU_DRIVE"
+    QEMU_ARGS+=(-drive "$QEMU_DRIVE")
 fi
 
 if [ "x$QEMU_SNAPSHOT" != "x" ]; then
-    QEMU_ARGS="$QEMU_ARGS -loadvm $QEMU_SNAPSHOT"
+    QEMU_ARGS+=(-loadvm "$QEMU_SNAPSHOT")
 fi
 
 if [ "x$QEMU_BIOS" != "x" ]; then
-    QEMU_ARGS="$QEMU_ARGS $QEMU_BIOS"
-    QEMU_ARGS="$QEMU_ARGS -chardev stdio,id=seabios -device isa-debugcon,iobase=0x402,chardev=seabios"
+    QEMU_ARGS+=(-bios "$QEMU_BIOS")
+    QEMU_ARGS+=(-chardev stdio,id=seabios -device isa-debugcon,iobase=0x402,chardev=seabios)
 fi
 
 if [ "x$DEBUG" != "x" ]; then
@@ -118,13 +121,13 @@ EOF
     # - Display debug output from the BIOS:
     #    -chardev stdio,id=seabios -device isa-debugcon,iobase=0x402,chardev=seabios
 
-    $GDB $QEMU $QEMU_ARGS $*
+    $GDB "$QEMU" "${QEMU_ARGS[@]}" "$@"
 
 else
     QEMU="$INSTALL_DIR/bin/qemu-system-{{ qemu_arch }}"
     LIBS2E="$INSTALL_DIR/share/libs2e/libs2e-{{ qemu_arch }}-$S2E_MODE.so"
 
-    LD_PRELOAD=$LIBS2E $QEMU $QEMU_ARGS $* &
+    LD_PRELOAD=$LIBS2E "$QEMU" "${QEMU_ARGS[@]}" "$@" &
 
     CHILD_PID=$!
     trap "kill $CHILD_PID" SIGINT

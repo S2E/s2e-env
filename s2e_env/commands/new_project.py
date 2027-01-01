@@ -200,7 +200,7 @@ def target_from_file(path, args=None, project_class=None, custom_arch=None):
 
     arch, op_sys, proj_class = _determine_arch_and_proj(path_to_analyze)
     if not arch:
-        arch = custom_arch
+        arch = custom_arch or getattr(project_class, 'arch', None)
 
     if not arch:
         raise Exception(f'Could not determine architecture for {path_to_analyze}')
@@ -292,7 +292,8 @@ class Command(EnvCommand):
 
         project_types_keys = ','.join(list(PROJECT_TYPES.keys()))
         parser.add_argument('-t', '--type', required=False, default=None,
-                            help=f'Project type ({project_types_keys}), valid only when creating empty projects')
+                            help=f'Project type ({project_types_keys}). Required for empty projects and for '
+                                 'binaries whose type cannot be guessed (e.g., a BIOS)')
 
         parser.add_argument('-s', '--use-seeds', action='store_true',
                             help='Use this option to use seeds for creating '
@@ -331,6 +332,10 @@ class Command(EnvCommand):
         proj_class = options.pop('project_class', None)
 
         if options['target']:
+            # The type of a raw binary, e.g., a BIOS, cannot be guessed from the file
+            if not proj_class and options.get('type'):
+                proj_class = _get_project_class(**options)
+
             _handle_with_file(options.pop('target'), options.pop('target_args'), proj_class, *args, **options)
         else:
             if not proj_class:

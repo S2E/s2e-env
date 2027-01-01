@@ -39,7 +39,7 @@ import sh
 from s2e_env import CONSTANTS
 from s2e_env.command import EnvCommand, CommandError
 from s2e_env.manage import call_command
-from s2e_env.commands.new_project import target_from_file
+from s2e_env.commands.new_project import target_from_file, PROJECT_TYPES
 from s2e_env.commands.project_creation.abstract_project import validate_arguments
 from s2e_env.commands.run import send_signal_to_children_on_exit
 from s2e_env.utils.images import get_image_templates, get_app_templates, get_all_images, get_image_descriptor, \
@@ -130,6 +130,22 @@ def _resolve_target_path(test_root, target_name, guestfs_dirs):
     if not os.path.exists(ret):
         raise CommandError(f'{ret} does not exist')
     return ret
+
+
+def _get_project_class(test_config):
+    """
+    Return the project class for tests that specify a project type.
+
+    Tests need this for binaries whose type cannot be guessed, e.g., a BIOS.
+    """
+    project_type = test_config.get('project-type')
+    if not project_type:
+        return None
+
+    if project_type not in PROJECT_TYPES:
+        raise CommandError(f'Unknown project type {project_type}')
+
+    return PROJECT_TYPES[project_type]
 
 
 def _need_target_path_resolution(test_config):
@@ -263,7 +279,7 @@ class TestsuiteGenerator(EnvCommand):
                 arg_batches = _parse_target_arguments(test_root, test_config)
 
                 for arg_idx, args in enumerate(arg_batches):
-                    target, proj_class = target_from_file(target_path)
+                    target, proj_class = target_from_file(target_path, project_class=_get_project_class(test_config))
                     target.args = args
                     project = proj_class()
 
