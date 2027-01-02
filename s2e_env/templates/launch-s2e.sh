@@ -5,51 +5,21 @@
 # This script is used to run the S2E analysis. Additional QEMU command line
 # arguments can be passed to this script at run time.
 #
+# Usage: [GUI=1] ./launch-s2e.sh [debug] [QEMU arguments]
+#
+# The script works on Linux and macOS. It detects the platform when it runs, so
+# that a project created on one platform can be imported on another one.
+#
 
 ENV_DIR="{{ env_dir }}"
 INSTALL_DIR="$ENV_DIR/install"
 BUILD_DIR="$ENV_DIR/build"
 BUILD=debug
 
+QEMU_ARCH={{ qemu_arch }}
+
 # Either s2e for symbolic execution support or s2e_sp for single-path mode
 S2E_MODE={% if single_path %}s2e_sp{% else %}s2e{% endif %}
-
-if [ "x$GUI" != "x1" ]; then
-  GRAPHICS=-nographic
-fi
-
-if [ "x$1" = "xdebug" ]; then
-  DEBUG=1
-  shift
-fi
-
-{% if rel_image_path %}
-
-IMAGE_PATH="$ENV_DIR/{{ rel_image_path }}"
-IMAGE_JSON="$(dirname $IMAGE_PATH)/image.json"
-
-if [ ! -f "$IMAGE_PATH" -o ! -f "$IMAGE_JSON" ]; then
-    echo "$IMAGE_PATH and/or $IMAGE_JSON do not exist. Please check that your images are built properly."
-    exit 1
-fi
-
-QEMU_DRIVE="file=$IMAGE_PATH,format=s2e,cache=writeback"
-QEMU_EXTRA_FLAGS=$(jq -r '.qemu_extra_flags' "$IMAGE_JSON")
-QEMU_MEMORY=$(jq -r '.memory' "$IMAGE_JSON")
-QEMU_SNAPSHOT=$(jq -r '.snapshot' "$IMAGE_JSON")
-
-{% else %}
-
-QEMU_EXTRA_FLAGS="{{qemu_extra_flags}}"
-QEMU_MEMORY="{{qemu_memory}}"
-{% if qemu_snapshot %}
-QEMU_SNAPSHOT="{{qemu_snapshot}}"
-{% endif %}
-{% if qemu_bios %}
-QEMU_BIOS="{{qemu_bios}}"
-{% endif %}
-
-{% endif %}
 
 
 export S2E_CONFIG=s2e-config.lua
@@ -57,42 +27,79 @@ export S2E_SHARED_DIR=$INSTALL_DIR/share/libs2e
 export S2E_MAX_PROCESSES=1
 export S2E_UNBUFFERED_STREAM=1
 
-if [ $S2E_MAX_PROCESSES -gt 1 ]; then
-    # Multi-threaded mode does not support graphics output, so we override
-    # whatever settings were there before.
-    export GRAPHICS=-nographic
+if [ "x$GUI" != "x1" ]; then
+    GRAPHICS=-nographic
 fi
 
-# This is an array, so that paths can contain spaces. GRAPHICS and QEMU_EXTRA_FLAGS
-# are not quoted, because they can be empty or contain several arguments.
-QEMU_ARGS=(-k en-us -monitor null -accel accel=kvm,kernel-irqchip=split -serial file:serial.txt
-           $GRAPHICS -m "$QEMU_MEMORY" $QEMU_EXTRA_FLAGS)
+# Prints an error message and exits.
+fail() {
+    echo "$*"
+    exit 1
+}
 
-if [ "x$QEMU_DRIVE" != "x" ]; then
-    QEMU_ARGS+=(-drive "$QEMU_DRIVE")
-fi
+# Sets the variables that depend on the host platform.
+init_platform() {
+    PLATFORM="$(uname -s)"
 
-if [ "x$QEMU_SNAPSHOT" != "x" ]; then
-    QEMU_ARGS+=(-loadvm "$QEMU_SNAPSHOT")
-fi
+    case "$PLATFORM" in
+        Linux)  PRELOAD_VARIABLE=LD_PRELOAD ;;
+        Darwin) PRELOAD_VARIABLE=DYLD_INSERT_LIBRARIES ;;
+        *)      fail "Unsupported platform: $PLATFORM" ;;
+    esac
+}
 
-if [ "x$QEMU_BIOS" != "x" ]; then
-    QEMU_ARGS+=(-bios "$QEMU_BIOS")
-    QEMU_ARGS+=(-chardev stdio,id=seabios -device isa-debugcon,iobase=0x402,chardev=seabios)
-fi
+# Sets the QEMU settings that depend on the guest image.
+init_image() {
+{% if rel_image_path %}
+    local IMAGE_PATH="$ENV_DIR/{{ rel_image_path }}"
+    local IMAGE_JSON="$(dirname "$IMAGE_PATH")/image.json"
 
-if [ "x$DEBUG" != "x" ]; then
-
-    if [ ! -d "$BUILD_DIR/qemu-$BUILD" ]; then
-        echo "No debug build found in $BUILD_DIR/qemu-$BUILD. Please run \`\`s2e build -g\`\`"
-        exit 1
+    if [ ! -f "$IMAGE_PATH" ] || [ ! -f "$IMAGE_JSON" ]; then
+        fail "$IMAGE_PATH and/or $IMAGE_JSON do not exist. Please check that your images are built properly."
     fi
 
-    QEMU="$BUILD_DIR/qemu-$BUILD/qemu-system-{{ qemu_arch }}"
-    LIBS2E="$BUILD_DIR/libs2e-$BUILD/{{ qemu_arch }}-$S2E_MODE-softmmu/libs2e.so"
+    QEMU_DRIVE="file=$IMAGE_PATH,format=s2e,cache=writeback"
+    QEMU_EXTRA_FLAGS=$(jq -r '.qemu_extra_flags' "$IMAGE_JSON")
+    QEMU_MEMORY=$(jq -r '.memory' "$IMAGE_JSON")
+    QEMU_SNAPSHOT=$(jq -r '.snapshot' "$IMAGE_JSON")
+{% else %}
+    QEMU_DRIVE=
+    QEMU_EXTRA_FLAGS="{{ qemu_extra_flags }}"
+    QEMU_MEMORY="{{ qemu_memory }}"
+    QEMU_SNAPSHOT="{{ qemu_snapshot or '' }}"
+    QEMU_BIOS="{{ qemu_bios or '' }}"
+{% endif %}
+}
 
-    rm -f gdb.ini
+# Builds the QEMU command line in the QEMU_ARGS array.
+init_qemu_args() {
+    if [ "$S2E_MAX_PROCESSES" -gt 1 ]; then
+        # Multi-threaded mode does not support graphics output, so we override
+        # whatever settings were there before.
+        GRAPHICS=-nographic
+    fi
 
+    # GRAPHICS and QEMU_EXTRA_FLAGS contain zero or more arguments, so they are not quoted
+    QEMU_ARGS=(-k en-us -monitor null -accel accel=kvm,kernel-irqchip=split
+               -serial file:serial.txt $GRAPHICS -m "$QEMU_MEMORY" $QEMU_EXTRA_FLAGS)
+
+    if [ -n "$QEMU_DRIVE" ]; then
+        QEMU_ARGS+=(-drive "$QEMU_DRIVE")
+    fi
+
+    if [ -n "$QEMU_SNAPSHOT" ]; then
+        QEMU_ARGS+=(-loadvm "$QEMU_SNAPSHOT")
+    fi
+
+    if [ -n "$QEMU_BIOS" ]; then
+        # The second line displays the debug output of the BIOS
+        QEMU_ARGS+=(-bios "$QEMU_BIOS"
+                    -chardev stdio,id=seabios -device isa-debugcon,iobase=0x402,chardev=seabios)
+    fi
+}
+
+# Runs the given command in GDB, with libs2e preloaded.
+run_gdb() {
     cat <<EOF >gdb.ini
     handle SIGUSR1 noprint
     handle SIGUSR2 noprint
@@ -100,7 +107,7 @@ if [ "x$DEBUG" != "x" ]; then
     set print pretty on
     set environment S2E_CONFIG=$S2E_CONFIG
     set environment S2E_SHARED_DIR=$S2E_SHARED_DIR
-    set environment LD_PRELOAD=$LIBS2E
+    set environment $PRELOAD_VARIABLE=$LIBS2E
     set environment S2E_UNBUFFERED_STREAM=1
     # set environment LIBCPU_LOG_LEVEL=in_asm,int,exec
     # set environment LIBCPU_LOG_FILE=/tmp/log.txt
@@ -115,21 +122,67 @@ register_libstdcxx_printers (None)
 end
 EOF
 
-    GDB="gdb  --init-command=gdb.ini --args"
+    gdb --init-command=gdb.ini --args "$@"
+}
 
-    # Useful options:
-    # - Display debug output from the BIOS:
-    #    -chardev stdio,id=seabios -device isa-debugcon,iobase=0x402,chardev=seabios
+# Runs the given command in LLDB, with libs2e preloaded.
+run_lldb() {
+    cat <<EOF >lldb.ini
+settings set target.env-vars "$PRELOAD_VARIABLE=$LIBS2E"
+# settings append target.env-vars LIBCPU_LOG_LEVEL=in_asm,int,exec
+# settings append target.env-vars LIBCPU_LOG_FILE=/tmp/log.txt
+# settings append target.env-vars S2E_QMP_SERVER=127.0.0.1:3322
+process handle --pass true --stop false --notify false SIGUSR1 SIGUSR2
+EOF
 
-    $GDB "$QEMU" "${QEMU_ARGS[@]}" "$@"
+    lldb --source lldb.ini -- "$@"
+}
 
-else
-    QEMU="$INSTALL_DIR/bin/qemu-system-{{ qemu_arch }}"
-    LIBS2E="$INSTALL_DIR/share/libs2e/libs2e-{{ qemu_arch }}-$S2E_MODE.so"
+# Runs the debug build of S2E in the debugger of the platform.
+debug_s2e() {
+    if [ ! -d "$BUILD_DIR/qemu-$BUILD" ]; then
+        fail "No debug build found in $BUILD_DIR/qemu-$BUILD. Please run \`\`s2e build -g\`\`"
+    fi
 
-    LD_PRELOAD=$LIBS2E "$QEMU" "${QEMU_ARGS[@]}" "$@" &
+    local QEMU="$BUILD_DIR/qemu-$BUILD/qemu-system-$QEMU_ARCH"
+    LIBS2E="$BUILD_DIR/libs2e-$BUILD/$QEMU_ARCH-$S2E_MODE-softmmu/libs2e.so"
+
+    # QEMU's build adds this suffix on macOS and signs only the installed copy
+    if [ "$PLATFORM" = "Darwin" ]; then
+        QEMU="$QEMU-unsigned"
+    fi
+
+    case "$PLATFORM" in
+        Linux)  run_gdb "$QEMU" "${QEMU_ARGS[@]}" "$@" ;;
+        Darwin) run_lldb "$QEMU" "${QEMU_ARGS[@]}" "$@" ;;
+    esac
+}
+
+# Runs the installed build of S2E.
+run_s2e() {
+    local QEMU="$INSTALL_DIR/bin/qemu-system-$QEMU_ARCH"
+    LIBS2E="$INSTALL_DIR/share/libs2e/libs2e-$QEMU_ARCH-$S2E_MODE.so"
+
+    # macOS removes the preload variable from the environment of system programs
+    # such as this shell, so it cannot be exported here.
+    env "$PRELOAD_VARIABLE=$LIBS2E" "$QEMU" "${QEMU_ARGS[@]}" "$@" &
 
     CHILD_PID=$!
-    trap "kill $CHILD_PID" SIGINT
+    trap 'kill $CHILD_PID' SIGINT
     wait $CHILD_PID
-fi
+}
+
+main() {
+    init_platform
+    init_image
+    init_qemu_args
+
+    if [ "$1" = "debug" ]; then
+        shift
+        debug_s2e "$@"
+    else
+        run_s2e "$@"
+    fi
+}
+
+main "$@"

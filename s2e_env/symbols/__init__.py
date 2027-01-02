@@ -446,10 +446,10 @@ def _get_coverage_fast(s2e_prefix, search_paths, target, addr_counts, include_co
 
     ret = {}
     for source_file, data in list(lines.items()):
-        line_counts = {}
-        for line in data.get('lines', []):
-            line_counts[line[0]] = line[1]
-        ret[source_file] = line_counts
+        # Different recorded paths may resolve to the same file, so merge their counts.
+        line_counts = ret.setdefault(guess_source_file_path(search_paths, source_file), {})
+        for line, count in data.get('lines', []):
+            line_counts[line] = max(count, line_counts.get(line, 0))
 
     return ret
 

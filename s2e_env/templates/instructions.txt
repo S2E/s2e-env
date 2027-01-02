@@ -108,9 +108,9 @@ as needed.
 
 If something does not run as expected, you can troubleshoot like this:
 
-    * Enable graphics using GUI=1 ./launch.s2e
+    * Enable graphics using GUI=1 ./launch-s2e.sh
     * Look at the logs in serial.txt and s2e-last/debug.txt
-    * Run S2E in GDB using ./launch-s2e.sh debug
+    * Run S2E in GDB (or LLDB on macOS) using ./launch-s2e.sh debug
 
 -------
 Project {{ project_dir }} created.

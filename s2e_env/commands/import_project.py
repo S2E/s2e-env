@@ -26,6 +26,7 @@ import logging
 import os
 import shutil
 import tempfile
+import zipfile
 
 from s2e_env import CONSTANTS
 from s2e_env.command import EnvCommand, CommandError
@@ -124,6 +125,21 @@ class Command(EnvCommand):
         guestfs_paths = abstract_project.select_guestfs(self.image_path(), image)
         abstract_project.symlink_guestfs(project_path, guestfs_paths)
 
+    @staticmethod
+    def _restore_zip_permissions(archive_path, directory):
+        """
+        Set the file permissions stored in the given zip archive. Unlike for tar
+        archives, ``shutil.unpack_archive`` ignores them, which would make
+        scripts such as launch-s2e.sh non-executable.
+        """
+        with zipfile.ZipFile(archive_path) as archive:
+            for info in archive.infolist():
+                path = os.path.join(directory, info.filename)
+                # The upper 16 bits contain the Unix file mode, if there is one
+                mode = (info.external_attr >> 16) & 0o777
+                if mode and os.path.isfile(path):
+                    os.chmod(path, mode)
+
     def _decompress_archive(self, archive_path, project_name, overwrite):
         """
         Decompress the given archive into the S2E environment's projects directory.
@@ -132,6 +148,8 @@ class Command(EnvCommand):
             with tempfile.TemporaryDirectory() as directory:
                 logger.info('Decompressing archive %s to %s', archive_path, directory)
                 shutil.unpack_archive(archive_path, directory)
+                if zipfile.is_zipfile(archive_path):
+                    self._restore_zip_permissions(archive_path, directory)
 
                 files = os.listdir(directory)
                 if len(files) != 1:

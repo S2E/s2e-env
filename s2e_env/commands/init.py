@@ -27,7 +27,7 @@ import os
 import shutil
 import stat
 import sys
-import urllib
+import urllib.request
 
 import distro
 import requests
@@ -40,7 +40,8 @@ from sh.contrib import sudo
 from s2e_env import CONSTANTS
 from s2e_env.command import BaseCommand, CommandError
 from s2e_env.utils import repos
-from s2e_env.utils.podman import STORAGE_CONF_HINT
+from s2e_env.utils.host import is_macos
+from s2e_env.utils.podman import STORAGE_CONF_HINT, setup_podman_machine
 from s2e_env.utils.templates import render_template
 
 logger = logging.getLogger('init')
@@ -107,9 +108,13 @@ def install_dependencies():
     """
     Install S2E's dependencies.
 
-    Only apt-get is supported for now.
+    Only apt-get (Linux) and Homebrew (macOS) are supported for now.
     """
     logger.info('Installing S2E dependencies')
+
+    if is_macos():
+        _install_macos_dependencies()
+        return
 
     all_install_packages = _compute_dependencies()
     if not all_install_packages:
@@ -152,6 +157,27 @@ def install_dependencies():
         apt_get.install(install_opts + [f'{filename}.deb'])
 
     _print_podman_setup()
+
+
+def _install_macos_dependencies():
+    """
+    Install S2E's dependencies with Homebrew and set up Podman, which the user
+    installs separately.
+    """
+    packages = CONSTANTS['macos_dependencies']
+
+    if not shutil.which('brew'):
+        logger.warning('Homebrew not found. Skipping S2E dependencies - please install them '
+                       'manually: %s', ', '.join(packages))
+        return
+
+    try:
+        # Homebrew must not run as root, so there is no sudo here
+        sh.Command('brew')('install', *packages, _fg=True)
+    except ErrorReturnCode as e:
+        raise CommandError(e) from e
+
+    setup_podman_machine()
 
 
 def _print_podman_setup():
@@ -306,7 +332,7 @@ class Command(BaseCommand):
         deps_group = parser.add_mutually_exclusive_group()
         deps_group.add_argument('--install-dependencies', dest='install_dependencies',
                                 action=argparse.BooleanOptionalAction, default=True,
-                                help='Install dependencies via apt (default: yes)')
+                                help='Install dependencies via apt or Homebrew (default: yes)')
         deps_group.add_argument('--skip-dependencies', dest='install_dependencies',
                                 action='store_false',
                                 help='Alias for --no-install-dependencies')
@@ -363,7 +389,7 @@ class Command(BaseCommand):
             if existing_install_path:
                 _link_existing_install(env_path, existing_install_path)
             else:
-                # Install S2E's dependencies via apt-get
+                # Install S2E's dependencies via apt-get or Homebrew
                 if options['install_dependencies']:
                     install_dependencies()
 

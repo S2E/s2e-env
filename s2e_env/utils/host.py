@@ -20,7 +20,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+import sys
+
 import distro
+
+
+def is_macos():
+    return sys.platform == 'darwin'
+
 
 def get_os_version():
     id_name, version, _ = distro.linux_distribution(full_distribution_name=False)

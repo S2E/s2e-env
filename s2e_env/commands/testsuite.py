@@ -42,8 +42,10 @@ from s2e_env.manage import call_command
 from s2e_env.commands.new_project import target_from_file, PROJECT_TYPES
 from s2e_env.commands.project_creation.abstract_project import validate_arguments
 from s2e_env.commands.run import send_signal_to_children_on_exit
+from s2e_env.utils.host import is_macos
 from s2e_env.utils.images import get_image_templates, get_app_templates, get_all_images, get_image_descriptor, \
                                  select_guestfs, translate_image_name
+from s2e_env.utils.podman import check_podman, get_podman
 from s2e_env.utils.templates import render_template
 
 logger = logging.getLogger('testsuite')
@@ -80,8 +82,38 @@ def _get_run_test_scripts(testsuite_root):
     return tests
 
 
-def _build_test(s2e_config, s2e_source_root, test_root):
+def _build_test_in_container(env_root, s2e_inc_dir, s2e_source_root, test_root):
+    """
+    Build the Linux and Windows binaries of a test in the container that
+    ``s2e build`` uses for the guest tools.
+    """
+    podman = get_podman()
+
+    try:
+        podman('image', 'exists', 's2e-build-env-tools')
+    except sh.ErrorReturnCode as e:
+        raise CommandError('The s2e-build-env-tools image does not exist. Please run "s2e build" first') from e
+
+    podman(
+        'run', '--platform', 'linux/amd64', '--rm',
+        '-e', f'CFLAGS=-I{s2e_inc_dir}',
+        '-e', f'S2ESRC={s2e_source_root}',
+        '-v', f'{env_root}:{env_root}',
+        's2e-build-env-tools',
+        'make', '-C', test_root, 'all',
+        _out=sys.stdout, _err=sys.stderr
+    )
+
+
+def _build_test(s2e_config, env_root, s2e_source_root, test_root, test_config):
     s2e_inc_dir = os.path.join(s2e_source_root, 'guest', 'common', 'include')
+
+    # Tests that need a Windows build server do not use the local compilers
+    build_options = test_config.get('build-options', {})
+    if is_macos() and not build_options.get('windows-build-server', False):
+        _build_test_in_container(env_root, s2e_inc_dir, s2e_source_root, test_root)
+        return
+
     env = os.environ.copy()
     env['CFLAGS'] = f'-I{s2e_inc_dir}'
     env['S2ESRC'] = s2e_source_root
@@ -242,7 +274,7 @@ class TestsuiteGenerator(EnvCommand):
         ts_dir = self.source_path('s2e', 'testsuite')
 
         if os.path.exists(os.path.join(test_root, 'Makefile')):
-            _build_test(self._config, self.source_path('s2e'), test_root)
+            _build_test(self._config, self.env_path(), self.source_path('s2e'), test_root, test_config)
 
         blacklisted_images = set(test_config.get('blacklisted-images', []))
         target_images = set(test_config.get('target-images', []))
@@ -340,6 +372,9 @@ class TestsuiteGenerator(EnvCommand):
         self._cmd_options = options
         self._initialize_images()
 
+        if is_macos():
+            check_podman()
+
         ts_dir = self.source_path('s2e', 'testsuite')
         tests = self._get_tests()
 
@@ -371,11 +406,7 @@ class TestsuiteLister(EnvCommand):
         logger.info('Available tests')
         for test in tests:
             test_root = os.path.join(ts_dir, test)
-
-            cfg_file = os.path.join(test_root, 'config.yml')
-            with open(cfg_file, 'r', encoding='utf-8') as fp:
-                config = yaml.safe_load(fp)['test']
-
+            config = _read_config(test_root, self.image_path())
             logger.info('%-25s: %s', test, config['description'])
 
 
@@ -422,6 +453,43 @@ def _throttle(state):
     return True
 
 
+def _signal_test(process, sig):
+    """
+    Send a signal to all the processes of a test.
+
+    Returns False if none of them is running anymore.
+    """
+    # Reap the test script, so that it does not count as a running process
+    process.poll()
+
+    try:
+        os.killpg(process.pid, sig)
+        return True
+    except OSError:
+        # macOS returns EPERM instead of ESRCH if there are only zombies left
+        return False
+
+
+def _cancel_test(process, timeout=20):
+    """
+    Terminate all the processes of a test.
+
+    S2E runs in its own process group, so it does not get the signals sent here.
+    It is "s2e run" that terminates it, which is not possible with SIGKILL.
+    The timeout must be longer than the time that "s2e run" gives to S2E to quit.
+    """
+    deadline = time.monotonic() + timeout
+    running = _signal_test(process, signal.SIGTERM)
+    while running and time.monotonic() < deadline:
+        time.sleep(0.1)
+        running = _signal_test(process, 0)
+
+    if running:
+        _signal_test(process, signal.SIGKILL)
+
+    process.wait()
+
+
 class TestsuiteRunner(EnvCommand):
     """
     This class runs the S2E testsuite.
@@ -430,7 +498,7 @@ class TestsuiteRunner(EnvCommand):
     AVERAGE_S2E_MEM_USAGE = 4 * 1024 * 1024 * 1024
 
     def call_script(self, state, script):
-        if not _throttle(state):
+        if not _throttle(state) or state.get('terminating', False):
             return
 
         logger.info('Starting %s', script)
@@ -450,11 +518,7 @@ class TestsuiteRunner(EnvCommand):
                                           start_new_session=True) as p:
                         while True:
                             if state.get('terminating', False):
-                                try:
-                                    os.killpg(p.pid, signal.SIGKILL)
-                                except ProcessLookupError:
-                                    pass
-                                p.wait()
+                                _cancel_test(p)
                                 raise TestCancelledException()
                             try:
                                 p.wait(timeout=1)

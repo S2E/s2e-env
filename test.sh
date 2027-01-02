@@ -43,7 +43,8 @@ export TERM=linux
 export TERMINFO=/etc/terminfo
 
 # Patch buggy pwnlib
-sed -i "s/file('\/dev\/null', 'r')\.fileno()/os\.open\(os\.devnull, os\.O_RDONLY)/g" \
+# (-i.bak works with both GNU and BSD sed)
+sed -i.bak "s/file('\/dev\/null', 'r')\.fileno()/os\.open\(os\.devnull, os\.O_RDONLY)/g" \
     venv-test/lib/python*/site-packages/pwnlib/term/key.py
 
 pytest --cov=${SRC_DIR}/s2e_env --cov-report=html ${SRC_DIR}/tests/

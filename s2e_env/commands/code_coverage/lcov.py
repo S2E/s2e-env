@@ -27,8 +27,8 @@ import os
 import re
 import sys
 
-# pylint: disable=no-name-in-module
-from sh import genhtml, ErrorReturnCode
+import sh
+from sh import ErrorReturnCode
 
 from s2e_env.command import ProjectCommand, CommandError
 from s2e_env.symbols import SymbolManager
@@ -155,6 +155,13 @@ def _gen_html(lcov_info_path, lcov_html_dir):
 
     Returns the directory containing the HTML report.
     """
+    # Look up genhtml only when it is needed, so that the other coverage reports
+    # work without lcov.
+    try:
+        genhtml = sh.Command('genhtml')
+    except sh.CommandNotFound as e:
+        raise CommandError('genhtml not found. Please install the lcov package') from e
+
     try:
         genhtml(lcov_info_path, output_directory=lcov_html_dir,
                 _out=sys.stdout, _err=sys.stderr)

@@ -40,6 +40,7 @@ from s2e_env.server import QMPTCPServer, QMPConnectionHandler
 from s2e_env.server.collector_threads import CollectorThreads
 from s2e_env.server.threads import terminating, terminate
 from s2e_env.tui.tui import Tui
+from s2e_env.utils.host import is_macos
 from s2e_env.utils.log import log_to_file
 
 
@@ -50,6 +51,11 @@ s2e_main_process = None
 
 
 def send_signal_to_children_on_exit(sig):
+    # macOS has no equivalent of PR_SET_PDEATHSIG. There, S2E keeps running if
+    # this process crashes. Normal termination is not affected.
+    if is_macos():
+        return
+
     # Make sure that s2e would get killed if the parent process crashes
     # 1 = PR_SET_PDEATHSIG
     libc.prctl(1, sig, 0, 0, 0)
@@ -304,7 +310,7 @@ class Command(ProjectCommand):
             'S2E_CONFIG': 's2e-config.lua',
             'S2E_UNBUFFERED_STREAM': '1',
             'S2E_SHARED_DIR': self.install_path('share', 'libs2e'),
-            'LD_PRELOAD': libs2e,
+            'DYLD_INSERT_LIBRARIES' if is_macos() else 'LD_PRELOAD': libs2e,
             'S2E_QMP_SERVER': f'{server}:{port}'
         }
         env.update(env_s2e)
